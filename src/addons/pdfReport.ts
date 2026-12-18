@@ -1,20 +1,32 @@
-import {AfterViewInit, Component, ViewEncapsulation} from '@angular/core';
+import {AfterViewInit, Component, getDebugNode, ViewEncapsulation} from '@angular/core';
 import {BaseWidget} from '../app/components/widgets/base-widget.class';
 import {IAddonInfo} from '../app/services/dsw.types';
+import {DashboardService} from '../app/services/dashboard.service';
+import {StorageService} from '../app/services/storage.service';
 
-// "PDF report", an addon of DeepSeeWeb (DSW): put on any dashboard, it lists the other widgets of the dashboard; each
-// widget goes on Sheet 1, on Sheet 2 or is not printed, in the order of the list. The button "PDF" prints the sheets
-// as one PDF file, made in the browser: a page per sheet (more if a sheet does not fit), the dashboard title, each
-// widget with its title, pivot tables as text (what DSW shows: labels and formatted cells), charts as pictures, the
-// date and the page number at the bottom. The arrangement is kept in the DSW widget settings of the dashboard, the
-// same storage that keeps the place and size of its widgets. The PDF is written by jsPDF (MIT license), which the
-// built file carries (window.jspdf): no request leaves the page.
-// Build: npm run build:addons, then put jsPDF into the built file (Addons.md, "8. PDF report").
+// "PDF report", an addon of DeepSeeWeb (DSW). When DSW loads it, the addon puts a button "PDF report" in the header of
+// DSW on every dashboard (nothing to add to the dashboard). The button opens a window: the widgets of the dashboard go
+// on Sheet 1, Sheet 2, ... or are not printed, in the order of the list, and a preview shows each sheet as it will be
+// printed. "PDF" prints the sheets as one PDF file, made in the browser: a page per sheet (more if a sheet does not
+// fit), the dashboard title, each widget with its title, pivot tables as text (what DSW shows: labels and formatted
+// cells), Highcharts charts as pictures of their SVG, any other widget as a picture of what DSW drew (html2canvas), the
+// date and the page number at the bottom. The arrangement is kept with the DSW settings of the dashboard's widgets (key
+// _pdfReport, next to DSW's own _filters). The PDF is written by jsPDF and the pictures are drawn by html2canvas (both
+// MIT license), which the built file carries (window.jspdf, window.html2canvas): no request leaves the page.
+// DSW also registers the addon as a widget type (the portlet DSW.Addons.pdfReport): on a dashboard it is a button that
+// opens the same window.
+// Build: npm run build:addons, then put jsPDF and html2canvas into the built file (Addons.md, "8. PDF report").
 
 interface IEntry {
     key: string;
     title: string;
     sheet: number;
+}
+
+interface IWidgetRef {
+    key: string;
+    title: string;
+    el: HTMLElement | null;
 }
 
 interface IBlock {
@@ -28,80 +40,261 @@ interface IBlock {
     lines?: string[];
 }
 
-const SHEETS = [{value: 1, label: 'Sheet 1'}, {value: 2, label: 'Sheet 2'}, {value: 0, label: 'Not printed'}];
+const NOT_PRINTED = 0;
+// the key of the arrangement in the DSW settings of the dashboard's widgets
+const KEY = '_pdfReport';
 // A4 portrait in points
 const PAGE_W = 595.28, PAGE_H = 841.89, MARGIN = 40, BOTTOM = PAGE_H - 50;
 const FONT = 9, MIN_FONT = 6.5, PAD = 4, HEAD_W = 80;
+// the preview draws a page at this share of its size
+const PREVIEW = 0.45;
+// a widget drawn by html2canvas longer than this is "not drawn"
+const RASTER_MS = 15000;
 
-@Component({
-    selector: 'dsw-pdf-report',
-    standalone: true,
-    template: '<div class="pdfr"></div>',
-    // the list is built in code, not by the template: the styles are global, under the addon's own tag
-    encapsulation: ViewEncapsulation.None,
-    styles: [`
-        dsw-pdf-report { display: block; height: 100%; overflow: auto; padding: 6px 10px; font-size: 13px; }
-        dsw-pdf-report .pdfr-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-        dsw-pdf-report .pdfr-print { padding: 3px 14px; font-weight: 600; cursor: pointer; }
-        dsw-pdf-report .pdfr-status { color: #555; font-size: 12px; }
-        dsw-pdf-report table { border-collapse: collapse; width: 100%; }
-        dsw-pdf-report td { padding: 2px 4px; border-bottom: 1px solid #e4e4e4; white-space: nowrap; }
-        dsw-pdf-report td.pdfr-title { white-space: normal; }
-        dsw-pdf-report tr.pdfr-off td.pdfr-title { color: #999; }
-        dsw-pdf-report button.pdfr-up, dsw-pdf-report button.pdfr-down { padding: 0 5px; margin-right: 2px; cursor: pointer; }
-        dsw-pdf-report select.pdfr-sheet { font-size: 12px; width: auto; min-width: 105px; }
-    `]
-})
-export class PdfReport extends BaseWidget implements AfterViewInit {
-    static AddonInfo: IAddonInfo = {
-        type: 'custom'
-    };
-    private entries: IEntry[] = [];
-    private status = '';
+const STYLE = `
+    .dsw-pdfr-open { flex-shrink: 0; margin-left: 10px; height: 32px; padding: 4px 14px; }
+    .dsw-pdfr-overlay { position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.35); display: flex;
+        align-items: center; justify-content: center; }
+    .dsw-pdfr-window { background: #fff; color: #222; border-radius: 6px; box-shadow: 0 6px 30px rgba(0, 0, 0, 0.3);
+        width: min(1240px, 96vw); height: min(860px, 92vh); display: flex; flex-direction: column; font-size: 13px; }
+    .dsw-pdfr-top { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e4e4e4; }
+    .dsw-pdfr-top h3 { margin: 0; font-size: 16px; flex: 1; }
+    .dsw-pdfr-close { border: none; background: none; font-size: 22px; cursor: pointer; line-height: 1; }
+    .dsw-pdfr-body { display: flex; flex: 1; min-height: 0; }
+    .dsw-pdfr-list { width: 430px; flex-shrink: 0; overflow: auto; padding: 10px 12px; border-right: 1px solid #e4e4e4; }
+    .dsw-pdfr-list table { border-collapse: collapse; width: 100%; }
+    .dsw-pdfr-list td { padding: 3px 4px; border-bottom: 1px solid #eee; white-space: nowrap; }
+    .dsw-pdfr-list td.dsw-pdfr-title { white-space: normal; }
+    .dsw-pdfr-list tr.dsw-pdfr-off td.dsw-pdfr-title { color: #999; }
+    .dsw-pdfr-list button { padding: 0 5px; margin-right: 2px; cursor: pointer; }
+    .dsw-pdfr-list select { font-size: 12px; min-width: 105px; }
+    .dsw-pdfr-preview { flex: 1; overflow: auto; padding: 12px; background: #eef0f3; display: flex; flex-wrap: wrap;
+        align-content: flex-start; gap: 14px; }
+    .dsw-pdfr-sheet { display: flex; flex-direction: column; gap: 4px; }
+    .dsw-pdfr-sheet > b { font-size: 12px; }
+    .dsw-pdfr-page { zoom: ${PREVIEW}; width: ${PAGE_W}px; min-height: ${PAGE_H}px; box-sizing: border-box;
+        padding: ${MARGIN}px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); overflow: hidden;
+        font-family: Helvetica, Arial, sans-serif; }
+    .dsw-pdfr-page-head { display: flex; justify-content: space-between; border-bottom: 1px solid #a0a0a0;
+        padding-bottom: 4px; margin-bottom: 16px; }
+    .dsw-pdfr-page-head b { font-size: 14px; }
+    .dsw-pdfr-page-head span { font-size: 10px; }
+    .dsw-pdfr-w { margin-bottom: 14px; }
+    .dsw-pdfr-w > b { display: block; font-size: 11px; margin-bottom: 4px; }
+    .dsw-pdfr-w table { border-collapse: collapse; font-size: ${FONT}px; }
+    .dsw-pdfr-w td { padding: 1px ${PAD}px; border-bottom: 1px solid #ddd; white-space: nowrap; }
+    .dsw-pdfr-w td.dsw-pdfr-num { text-align: right; }
+    .dsw-pdfr-w tr.dsw-pdfr-h td { font-weight: bold; }
+    .dsw-pdfr-w tr.dsw-pdfr-h td.dsw-pdfr-num { white-space: normal; max-width: ${HEAD_W}px; vertical-align: bottom; }
+    .dsw-pdfr-w img { display: block; max-width: 100%; }
+    .dsw-pdfr-w div { font-size: ${FONT}px; }
+    .dsw-pdfr-bottom { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid #e4e4e4; }
+    .dsw-pdfr-status { flex: 1; color: #555; }
+    .dsw-pdfr-portlet { padding: 8px 10px; }
+`;
 
-    // no data source of its own: no MDX request, no "Widget without MDX"
-    requestData() {
-        this.hideLoading();
-        this.clearError();
+// --- the services of the running DSW, from the injector of its root component
+
+function services(): { dbs: DashboardService, ss: StorageService } | null {
+    const root = document.querySelector('[ng-version]');
+    const injector = root ? getDebugNode(root)?.injector : null;
+    return injector ? {dbs: injector.get(DashboardService), ss: injector.get(StorageService)} : null;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+    const e = document.createElement(tag);
+    if (cls) {
+        e.className = cls;
+    }
+    if (text) {
+        e.textContent = text;
+    }
+    return e;
+}
+
+const sheetLabel = (n: number) => n === NOT_PRINTED ? 'Not printed' : 'Sheet ' + n;
+
+// --- what a widget shows, as the PDF prints it
+
+// a table element as a grid of text, the cells it spans filled with "" (rowspan, colspan)
+function grid(table: Element | null): string[][] {
+    const out: string[][] = [];
+    if (!table) {
+        return out;
+    }
+    const text = (c: Element) => (c.textContent || '').replace(/\s+/g, ' ').trim();
+    Array.from(table.querySelectorAll('tr')).forEach((tr, r) => {
+        out[r] = out[r] || [];
+        let c = 0;
+        Array.from(tr.children).filter(x => x.tagName === 'TD' || x.tagName === 'TH').forEach(cell => {
+            while (out[r][c] !== undefined) {
+                c++;
+            }
+            const rs = Number(cell.getAttribute('rowspan') || 1), cs = Number(cell.getAttribute('colspan') || 1);
+            for (let i = 0; i < rs; i++) {
+                out[r + i] = out[r + i] || [];
+                for (let j = 0; j < cs; j++) {
+                    out[r + i][c + j] = i === 0 && j === 0 ? text(cell) : '';
+                }
+            }
+            c += cs;
+        });
+    });
+    return out.map(row => Array.from(row, x => x || ''));
+}
+
+// a DSW pivot table (light pivot table): column headers over the data, row headers on the left
+function pivot(lpt: HTMLElement): IBlock {
+    const top = grid(lpt.querySelector('.lpt-topHeader table'));
+    const left = grid(lpt.querySelector('.lpt-leftHeader table'));
+    const data = grid(lpt.querySelector('.lpt-tableBlock table'));
+    const nLeft = Math.max(1, ...left.map(r => r.length));
+    const nData = Math.max(0, ...data.map(r => r.length), ...top.map(r => r.length));
+    const rows: string[][] = [];
+    top.forEach(r => rows.push([...Array(nLeft).fill(''), ...r, ...Array(Math.max(0, nData - r.length)).fill('')]));
+    const n = Math.max(left.length, data.length);
+    for (let i = 0; i < n; i++) {
+        const l = left[i] || [];
+        const d = data[i] || [];
+        rows.push([...l, ...Array(nLeft - l.length).fill(''), ...d, ...Array(Math.max(0, nData - d.length)).fill('')]);
+    }
+    return {kind: 'table', rows, head: top.length, left: nLeft};
+}
+
+// a Highcharts chart as a picture of its SVG, drawn on a canvas (no export server)
+async function chart(svg: SVGSVGElement): Promise<IBlock | null> {
+    const box = svg.getBoundingClientRect();
+    const w = Math.round(box.width), h = Math.round(box.height);
+    if (!w || !h) {
+        return null;
+    }
+    const copy = svg.cloneNode(true) as SVGSVGElement;
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    copy.setAttribute('width', String(w));
+    copy.setAttribute('height', String(h));
+    const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = src;
+    });
+    const canvas = el('canvas');
+    canvas.width = w * 2;
+    canvas.height = h * 2;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        return null;
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return {kind: 'image', image: canvas.toDataURL('image/jpeg', 0.92), width: w, height: h};
+}
+
+// any other widget: a picture of what DSW drew under the widget's header (html2canvas)
+async function raster(widget: HTMLElement): Promise<IBlock | null> {
+    const h2c = (window as any).html2canvas;
+    const box = widget.getBoundingClientRect();
+    if (!h2c || !box.width || !box.height) {
+        return null;
+    }
+    const bars = Array.from(widget.querySelectorAll('dsw-widget-header, dsw-widget-filter')) as HTMLElement[];
+    const top = Math.max(0, ...bars.map(b => b.getBoundingClientRect().bottom - box.top).filter(x => x < box.height));
+    const drawn: HTMLCanvasElement = await Promise.race([
+        // the copy of the page html2canvas draws from: the widget, the elements around it and the page's styles only
+        // (not the rest of the dashboard, not the scripts DSW preloads)
+        h2c(widget, {
+            backgroundColor: '#ffffff', scale: 2, logging: false, useCORS: false,
+            ignoreElements: (e: Element) => e.closest('head')
+                ? e.tagName === 'LINK' && !/stylesheet/i.test(e.getAttribute('rel') || '')
+                : !(e.contains(widget) || widget.contains(e))
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), RASTER_MS))
+    ]);
+    const w = Math.round(box.width), h = Math.round(box.height - top);
+    if (!drawn || !drawn.width || !drawn.height || h <= 0) {
+        return null;
+    }
+    // the widget without its header and filters: the PDF prints the title itself
+    const canvas = el('canvas');
+    canvas.width = w * 2;
+    canvas.height = h * 2;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        return null;
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(drawn, 0, top * drawn.height / box.height, drawn.width, h * drawn.height / box.height, 0, 0, canvas.width, canvas.height);
+    return {kind: 'image', image: canvas.toDataURL('image/jpeg', 0.92), width: w, height: h};
+}
+
+// a widget's content: its pivot table as text, its chart or what DSW drew as a picture, or "not drawn"
+async function content(widget: HTMLElement | null): Promise<IBlock> {
+    const notDrawn: IBlock = {kind: 'text', lines: ['not drawn']};
+    if (!widget) {
+        return notDrawn;
+    }
+    const lpt = widget.querySelector('.lpt') as HTMLElement;
+    if (lpt) {
+        return pivot(lpt);
+    }
+    const svg = widget.querySelector('svg.highcharts-root') as SVGSVGElement;
+    let block: IBlock | null = null;
+    if (svg) {
+        try {
+            block = await chart(svg);
+        } catch (e) {
+            // the SVG did not load as a picture: html2canvas below
+        }
+    }
+    if (!block) {
+        try {
+            block = await raster(widget);
+        } catch (e) {
+            // not drawn: the title stays with a line below
+        }
+    }
+    return block || notDrawn;
+}
+
+// --- the report of the dashboard open in DSW: its widgets, their arrangement, their content, the PDF
+
+class Report {
+    entries: IEntry[] = [];
+    blocks = new Map<string, IBlock>();
+
+    constructor(private dbs: DashboardService, private ss: StorageService, readonly path: string) {
     }
 
-    getMDX() {
-        return '';
+    get title(): string {
+        return this.dbs.dashboard.value?.info?.title || this.path.split('/').pop()?.replace(/\.dashboard$/, '') || 'Dashboard';
     }
 
-    ngAfterViewInit() {
-        this.load();
-        this.render();
-    }
-
-    // --- the widgets of the dashboard and their arrangement
-
-    // the other widgets of the dashboard in the order DSW shows them, with their grid item (same order as the list)
-    private widgets(): { key: string, title: string, el: HTMLElement | null }[] {
-        const list = this.dbs.getWidgets() || [];
-        const items = Array.from(document.querySelectorAll('gridster-item')) as HTMLElement[];
-        const titleOf = (el: HTMLElement) => (el.querySelector('.title-text')?.textContent || '').trim();
+    // the widgets of the dashboard in the order DSW shows them, with their element; not the controls, not this addon
+    widgets(): IWidgetRef[] {
+        const all = this.dbs.getWidgets() || [];
+        const shown = new Set(this.dbs.getWidgetsWithoutEmpty());
+        const els = Array.from(document.querySelectorAll('dsw-dashboard-screen dsw-widget')) as HTMLElement[];
+        const titleOf = (e: HTMLElement) => (e.querySelector('.title-text')?.textContent || '').trim();
         const used = new Set<HTMLElement>();
-        return list.map((w, i) => {
+        return all.map((w, i) => {
             const title = (w.title || w.name || '').trim();
-            let el: HTMLElement | null = items.length === list.length ? items[i] : null;
-            if (!el) {
-                el = items.find(it => !used.has(it) && titleOf(it) === title) || null;
+            let e: HTMLElement | null = els.length === all.length ? els[i] : null;
+            if (!e) {
+                e = els.find(x => !used.has(x) && titleOf(x) === title) || null;
             }
-            if (el) {
-                used.add(el);
+            if (e) {
+                used.add(e);
             }
-            return {key: w.name || ('#' + i), title, el};
-        }).filter(w => w.key !== this.widget.name);
-    }
-
-    private settings(): any {
-        return (this.ss.getWidgetsSettings(this.widget.dashboard) || {})[this.widget.name]?.pdfReport || {};
+            return {w, ref: {key: w.name || ('#' + i), title, el: e}};
+        }).filter(x => shown.has(x.w) && !/(^|\.)pdfreport$/i.test(String(x.w.type || ''))).map(x => x.ref);
     }
 
     // the saved order and sheets; a widget the arrangement does not know yet goes last, on Sheet 1
-    private load() {
-        const saved = this.settings();
+    load() {
+        const saved = (this.ss.getWidgetsSettings(this.path) || {})[KEY] || {};
         const order: string[] = saved.order || [];
         const sheets = saved.sheets || {};
         const pos = (key: string, i: number) => order.indexOf(key) === -1 ? order.length + i : order.indexOf(key);
@@ -111,221 +304,63 @@ export class PdfReport extends BaseWidget implements AfterViewInit {
             .map(({key, title, sheet}) => ({key, title, sheet}));
     }
 
-    // kept by DSW with the other settings of the dashboard's widgets (the browser's storage of DSW)
-    private save() {
-        const all = this.ss.getWidgetsSettings(this.widget.dashboard) || {};
-        const own = all[this.widget.name] || {};
-        own.pdfReport = {
+    // kept by DSW with the settings of the dashboard's widgets (the browser's storage of DSW)
+    save() {
+        const all = this.ss.getWidgetsSettings(this.path) || {};
+        all[KEY] = {
             order: this.entries.map(e => e.key),
             sheets: this.entries.reduce((m, e) => (m[e.key] = e.sheet, m), {} as { [key: string]: number })
         };
-        all[this.widget.name] = own;
-        this.ss.setWidgetsSettings(all, this.widget.dashboard);
+        this.ss.setWidgetsSettings(all, this.path);
     }
 
-    private move(i: number, by: number) {
+    move(i: number, by: number) {
         const j = i + by;
-        if (j < 0 || j >= this.entries.length) {
-            return;
+        if (j >= 0 && j < this.entries.length) {
+            [this.entries[i], this.entries[j]] = [this.entries[j], this.entries[i]];
+            this.save();
         }
-        [this.entries[i], this.entries[j]] = [this.entries[j], this.entries[i]];
-        this.save();
-        this.render();
     }
 
-    private render() {
-        const root = (this.el.nativeElement as HTMLElement).querySelector('.pdfr') as HTMLElement;
-        if (!root) {
-            return;
-        }
-        root.innerHTML = '';
-        const bar = document.createElement('div');
-        bar.className = 'pdfr-bar';
-        const print = document.createElement('button');
-        print.className = 'pdfr-print';
-        print.textContent = 'PDF';
-        print.title = 'Print the sheets as one PDF file';
-        print.onclick = () => void this.makePdf();
-        const status = document.createElement('span');
-        status.className = 'pdfr-status';
-        const counts = [1, 2].map(s => this.entries.filter(e => e.sheet === s).length);
-        status.textContent = this.status || `Sheet 1: ${counts[0]} widgets, Sheet 2: ${counts[1]}`;
-        bar.append(print, status);
-        root.appendChild(bar);
-
-        const table = document.createElement('table');
-        this.entries.forEach((e, i) => {
-            const tr = document.createElement('tr');
-            tr.className = 'pdfr-row' + (e.sheet ? '' : ' pdfr-off');
-            tr.dataset['key'] = e.key;
-            const arrows = document.createElement('td');
-            const up = document.createElement('button');
-            up.className = 'pdfr-up';
-            up.textContent = '\u25B2';
-            up.title = 'Earlier in the PDF';
-            up.disabled = i === 0;
-            up.onclick = () => this.move(i, -1);
-            const down = document.createElement('button');
-            down.className = 'pdfr-down';
-            down.textContent = '\u25BC';
-            down.title = 'Later in the PDF';
-            down.disabled = i === this.entries.length - 1;
-            down.onclick = () => this.move(i, 1);
-            arrows.append(up, down);
-            const title = document.createElement('td');
-            title.className = 'pdfr-title';
-            title.textContent = e.title;
-            const cell = document.createElement('td');
-            const select = document.createElement('select');
-            select.className = 'pdfr-sheet';
-            SHEETS.forEach(s => {
-                const o = document.createElement('option');
-                o.value = String(s.value);
-                o.textContent = s.label;
-                select.appendChild(o);
-            });
-            select.value = String(e.sheet);
-            select.onchange = () => {
-                e.sheet = Number(select.value);
-                this.status = '';
-                this.save();
-                this.render();
-            };
-            cell.appendChild(select);
-            tr.append(arrows, title, cell);
-            table.appendChild(tr);
-        });
-        root.appendChild(table);
+    // the sheets that have widgets, in their order, each with its widgets
+    sheets(): { sheet: number, entries: IEntry[] }[] {
+        return Array.from(new Set(this.entries.map(e => e.sheet).filter(s => s !== NOT_PRINTED)))
+            .sort((a, b) => a - b)
+            .map(sheet => ({sheet, entries: this.entries.filter(e => e.sheet === sheet)}));
     }
 
-    // --- what a widget shows, as the PDF prints it
-
-    // a table element as a grid of text, the cells it spans filled with "" (rowspan, colspan)
-    private grid(table: Element | null): string[][] {
-        const out: string[][] = [];
-        if (!table) {
-            return out;
+    // what each widget shows now, read once for the preview and the PDF
+    async read() {
+        this.blocks.clear();
+        for (const w of this.widgets()) {
+            this.blocks.set(w.key, await content(w.el));
         }
-        const text = (c: Element) => (c.textContent || '').replace(/\s+/g, ' ').trim();
-        Array.from(table.querySelectorAll('tr')).forEach((tr, r) => {
-            out[r] = out[r] || [];
-            let c = 0;
-            Array.from(tr.children).filter(x => x.tagName === 'TD' || x.tagName === 'TH').forEach(cell => {
-                while (out[r][c] !== undefined) {
-                    c++;
-                }
-                const rs = Number(cell.getAttribute('rowspan') || 1), cs = Number(cell.getAttribute('colspan') || 1);
-                for (let i = 0; i < rs; i++) {
-                    out[r + i] = out[r + i] || [];
-                    for (let j = 0; j < cs; j++) {
-                        out[r + i][c + j] = i === 0 && j === 0 ? text(cell) : '';
-                    }
-                }
-                c += cs;
-            });
-        });
-        return out.map(row => Array.from(row, x => x || ''));
     }
 
-    // a DSW pivot table (light pivot table): column headers over the data, row headers on the left
-    private pivot(el: HTMLElement): IBlock {
-        const top = this.grid(el.querySelector('.lpt-topHeader table'));
-        const left = this.grid(el.querySelector('.lpt-leftHeader table'));
-        const data = this.grid(el.querySelector('.lpt-tableBlock table'));
-        const nLeft = Math.max(1, ...left.map(r => r.length));
-        const nData = Math.max(0, ...data.map(r => r.length), ...top.map(r => r.length));
-        const rows: string[][] = [];
-        top.forEach(r => rows.push([...Array(nLeft).fill(''), ...r, ...Array(Math.max(0, nData - r.length)).fill('')]));
-        const n = Math.max(left.length, data.length);
-        for (let i = 0; i < n; i++) {
-            const l = left[i] || [];
-            const d = data[i] || [];
-            rows.push([...l, ...Array(nLeft - l.length).fill(''), ...d, ...Array(Math.max(0, nData - d.length)).fill('')]);
+    // the PDF file of the sheets, downloaded by the browser
+    pdf(): string {
+        const r = this.build();
+        if (typeof r === 'string') {
+            return r;
         }
-        return {kind: 'table', rows, head: top.length, left: nLeft};
+        r.doc.save(r.file);
+        const pages = r.doc.getNumberOfPages();
+        return `PDF: ${pages} page${pages === 1 ? '' : 's'}, ${r.widgets} widgets on ${r.pages.length} sheet${r.pages.length === 1 ? '' : 's'}`;
     }
 
-    // a Highcharts chart as a picture of its SVG, drawn on a canvas (no export server)
-    private async picture(svg: SVGSVGElement): Promise<IBlock | null> {
-        const box = svg.getBoundingClientRect();
-        const w = Math.round(box.width), h = Math.round(box.height);
-        if (!w || !h) {
-            return null;
-        }
-        const copy = svg.cloneNode(true) as SVGSVGElement;
-        copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-        copy.setAttribute('width', String(w));
-        copy.setAttribute('height', String(h));
-        const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
-        const img = new Image();
-        await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
-            img.src = src;
-        });
-        const canvas = document.createElement('canvas');
-        canvas.width = w * 2;
-        canvas.height = h * 2;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-            return null;
-        }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        return {kind: 'image', image: canvas.toDataURL('image/jpeg', 0.92), width: w, height: h};
-    }
-
-    // a widget's content: its pivot table, its chart, another table, or its text
-    private async content(el: HTMLElement | null): Promise<IBlock> {
-        if (!el) {
-            return {kind: 'text', lines: ['(not on the screen)']};
-        }
-        const lpt = el.querySelector('.lpt') as HTMLElement;
-        if (lpt) {
-            return this.pivot(lpt);
-        }
-        const svg = el.querySelector('svg.highcharts-root') as SVGSVGElement;
-        if (svg) {
-            try {
-                const block = await this.picture(svg);
-                if (block) {
-                    return block;
-                }
-            } catch (e) {
-                // the picture failed: the chart's title stays with a line below
-            }
-            return {kind: 'text', lines: ['(chart: see DeepSeeWeb)']};
-        }
-        const table = el.querySelector('table');
-        if (table) {
-            const rows = this.grid(table);
-            return {kind: 'table', rows, head: 0, left: 1};
-        }
-        const header = el.querySelector('dsw-widget-header, .header');
-        const lines = (el.innerText || '').split('\n').map(s => s.trim()).filter(s => s && s !== (header?.textContent || '').trim());
-        return {kind: 'text', lines: lines.length ? lines.slice(0, 60) : ['(empty)']};
-    }
-
-    // --- the PDF
-
-    private async makePdf() {
+    // the PDF document: pages[i] is the number of pages of the i-th sheet
+    build(): { doc: any, file: string, pages: number[], widgets: number } | string {
         const lib = (window as any).jspdf;
         if (!lib || !lib.jsPDF) {
-            this.status = 'jsPDF is not loaded';
-            this.render();
-            return;
+            return 'jsPDF is not loaded';
         }
-        this.load();
-        const els = new Map(this.widgets().map(w => [w.key, w.el]));
-        const sheets = [1, 2].map(s => this.entries.filter(e => e.sheet === s)).filter(l => l.length);
+        const sheets = this.sheets();
         if (!sheets.length) {
-            this.status = 'Nothing to print: every widget is "Not printed"';
-            this.render();
-            return;
+            return 'Nothing to print: every widget is "Not printed"';
         }
         const doc = new lib.jsPDF({unit: 'pt', format: 'a4', orientation: 'portrait', compress: false});
-        const dashboard = this.dbs.dashboard?.value?.info?.title || String(this.widget.dashboard || '').split('/').pop()?.replace(/\.dashboard$/, '') || 'Dashboard';
+        const perSheet: number[] = [];
+        const dashboard = this.title;
         let y = MARGIN;
         let printed = 0;
         const head = (sheet: string, more: boolean) => {
@@ -339,18 +374,18 @@ export class PdfReport extends BaseWidget implements AfterViewInit {
             doc.line(MARGIN, MARGIN + 18, PAGE_W - MARGIN, MARGIN + 18);
             y = MARGIN + 36;
         };
-        for (let s = 0; s < sheets.length; s++) {
-            const label = SHEETS.find(x => x.value === sheets[s][0].sheet)?.label || '';
+        sheets.forEach(({sheet, entries}, s) => {
+            const label = sheetLabel(sheet);
             if (s > 0) {
                 doc.addPage();
             }
             head(label, false);
-            for (const e of sheets[s]) {
-                const block = await this.content(els.get(e.key) || null);
-                const newPage = () => {
-                    doc.addPage();
-                    head(label, true);
-                };
+            const newPage = () => {
+                doc.addPage();
+                head(label, true);
+            };
+            for (const e of entries) {
+                const block = this.blocks.get(e.key) || {kind: 'text', lines: ['not drawn']};
                 // the title stays with the first lines of its widget
                 if (y + 60 > BOTTOM) {
                     newPage();
@@ -388,7 +423,8 @@ export class PdfReport extends BaseWidget implements AfterViewInit {
                 y += 14;
                 printed++;
             }
-        }
+            perSheet.push(doc.getNumberOfPages() - perSheet.reduce((a, b) => a + b, 0));
+        });
         // the date of the print and the page numbers
         const pages = doc.getNumberOfPages();
         const now = new Date();
@@ -404,9 +440,7 @@ export class PdfReport extends BaseWidget implements AfterViewInit {
             doc.setTextColor(0);
         }
         const file = dashboard.replace(/[^A-Za-z0-9()_ -]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ' + stamp.slice(0, 10) + '.pdf';
-        doc.save(file);
-        this.status = `PDF: ${pages} page${pages === 1 ? '' : 's'}, ${printed} widgets on ${sheets.length} sheet${sheets.length === 1 ? '' : 's'}`;
-        this.render();
+        return {doc, file, pages: perSheet, widgets: printed};
     }
 
     // a table: column widths from its text, a smaller font if it is too wide, long labels wrapped, the rows that do not
@@ -490,5 +524,213 @@ export class PdfReport extends BaseWidget implements AfterViewInit {
             draw(r, i);
         });
         return y;
+    }
+}
+
+// --- the window: the list of widgets with their sheets, the preview of the sheets, "PDF"
+
+function closeWindow() {
+    document.querySelector('.dsw-pdfr-overlay')?.remove();
+}
+
+async function openWindow() {
+    const s = services();
+    const path = s?.dbs.current.value;
+    if (!s || !path) {
+        return;
+    }
+    closeWindow();
+    const report = new Report(s.dbs, s.ss, path);
+    report.load();
+
+    const overlay = el('div', 'dsw-pdfr-overlay');
+    overlay.dataset['path'] = path;
+    const win = el('div', 'dsw-pdfr-window');
+    const top = el('div', 'dsw-pdfr-top');
+    const close = el('button', 'dsw-pdfr-close', '\u00D7');
+    close.title = 'Close';
+    close.onclick = closeWindow;
+    top.append(el('h3', '', 'PDF report: ' + report.title), close);
+    const body = el('div', 'dsw-pdfr-body');
+    const list = el('div', 'dsw-pdfr-list');
+    const preview = el('div', 'dsw-pdfr-preview');
+    body.append(list, preview);
+    const bottom = el('div', 'dsw-pdfr-bottom');
+    const status = el('span', 'dsw-pdfr-status', 'Reading the widgets...');
+    const print = el('button', 'btn dsw-pdfr-print', 'PDF');
+    print.title = 'Print the sheets as one PDF file';
+    print.disabled = true;
+    const cancel = el('button', 'btn-round dsw-pdfr-cancel', 'Close');
+    cancel.onclick = closeWindow;
+    bottom.append(status, print, cancel);
+    win.append(top, body, bottom);
+    overlay.appendChild(win);
+    overlay.onclick = e => e.target === overlay && closeWindow();
+    overlay.onkeydown = e => e.key === 'Escape' && closeWindow();
+    overlay.tabIndex = -1;
+    document.body.appendChild(overlay);
+    overlay.focus();
+
+    const counts = () => report.sheets().map(x => `${sheetLabel(x.sheet)}: ${x.entries.length}`).join(', ') || 'Nothing to print';
+    const render = () => {
+        list.innerHTML = '';
+        const table = el('table');
+        // Sheet 1 to the first sheet without widgets: a widget can always start a new sheet
+        const used = Math.max(0, ...report.entries.map(e => e.sheet));
+        const options = [...Array.from({length: Math.min(report.entries.length, Math.max(2, used + 1))}, (_, i) => i + 1), NOT_PRINTED];
+        report.entries.forEach((e, i) => {
+            const tr = el('tr', 'dsw-pdfr-row' + (e.sheet === NOT_PRINTED ? ' dsw-pdfr-off' : ''));
+            tr.dataset['key'] = e.key;
+            const arrows = el('td');
+            const up = el('button', 'dsw-pdfr-up', '\u25B2');
+            up.title = 'Earlier in the PDF';
+            up.disabled = i === 0;
+            up.onclick = () => (report.move(i, -1), render());
+            const down = el('button', 'dsw-pdfr-down', '\u25BC');
+            down.title = 'Later in the PDF';
+            down.disabled = i === report.entries.length - 1;
+            down.onclick = () => (report.move(i, 1), render());
+            arrows.append(up, down);
+            const select = el('select', 'dsw-pdfr-sheet');
+            options.forEach(n => {
+                const o = el('option', '', sheetLabel(n));
+                o.value = String(n);
+                select.appendChild(o);
+            });
+            select.value = String(e.sheet);
+            select.onchange = () => {
+                e.sheet = Number(select.value);
+                report.save();
+                status.textContent = counts();
+                render();
+            };
+            const cell = el('td');
+            cell.appendChild(select);
+            tr.append(arrows, el('td', 'dsw-pdfr-title', e.title), cell);
+            table.appendChild(tr);
+        });
+        list.appendChild(table);
+        renderPreview();
+    };
+    // each sheet as one page of the PDF: the same title, widgets, tables and pictures (a long sheet runs on)
+    let ready = false;
+    const renderPreview = () => {
+        preview.innerHTML = '';
+        if (!ready) {
+            return;
+        }
+        // how many pages each sheet takes in the PDF
+        const built = report.build();
+        const pages = typeof built === 'string' ? [] : built.pages;
+        report.sheets().forEach(({sheet, entries}, s) => {
+            const box = el('div', 'dsw-pdfr-sheet');
+            box.dataset['sheet'] = String(sheet);
+            const page = el('div', 'dsw-pdfr-page');
+            const head = el('div', 'dsw-pdfr-page-head');
+            head.append(el('b', '', report.title), el('span', '', sheetLabel(sheet)));
+            page.appendChild(head);
+            for (const e of entries) {
+                const w = el('div', 'dsw-pdfr-w');
+                w.appendChild(el('b', 'dsw-pdfr-w-title', e.title));
+                const block = report.blocks.get(e.key) || {kind: 'text', lines: ['not drawn']};
+                if (block.kind === 'table') {
+                    const t = el('table');
+                    (block.rows || []).forEach((r, i) => {
+                        const tr = el('tr', i < (block.head || 0) ? 'dsw-pdfr-h' : '');
+                        r.forEach((c, j) => tr.appendChild(el('td', j >= (block.left || 1) ? 'dsw-pdfr-num' : '', c)));
+                        t.appendChild(tr);
+                    });
+                    w.appendChild(t);
+                } else if (block.kind === 'image') {
+                    const img = el('img');
+                    img.src = block.image || '';
+                    img.style.width = Math.min(PAGE_W - 2 * MARGIN, (block.width || 1) * 0.75) + 'px';
+                    w.appendChild(img);
+                } else {
+                    (block.lines || []).forEach(l => w.appendChild(el('div', '', l)));
+                }
+                page.appendChild(w);
+            }
+            const n = pages[s] || 1;
+            box.append(el('b', '', sheetLabel(sheet) + ': ' + n + ' page' + (n === 1 ? '' : 's')), page);
+            preview.appendChild(box);
+        });
+    };
+    render();
+    await report.read();
+    if (!overlay.isConnected) {
+        return;
+    }
+    ready = true;
+    status.textContent = counts();
+    print.disabled = false;
+    print.onclick = () => status.textContent = report.pdf();
+    renderPreview();
+}
+
+// --- the button in the header of DSW, on every dashboard and only there
+
+function keepButton() {
+    const onDashboard = !!document.querySelector('dsw-dashboard-screen');
+    const bar = document.querySelector('dsw-header > div') as HTMLElement | null;
+    let button = document.querySelector('.dsw-pdfr-open') as HTMLButtonElement | null;
+    if (button && (!onDashboard || button.parentElement !== bar)) {
+        button.remove();
+        button = null;
+    }
+    // the window belongs to the dashboard it was opened on
+    const open = document.querySelector('.dsw-pdfr-overlay') as HTMLElement | null;
+    if (open && (!onDashboard || services()?.dbs.current.value !== open.dataset['path'])) {
+        closeWindow();
+    }
+    if (onDashboard && bar && !button) {
+        button = el('button', 'btn-round dsw-pdfr-open', 'PDF report');
+        button.title = 'Put the widgets of this dashboard on sheets and print them as one PDF file';
+        button.onclick = () => void openWindow();
+        const after = bar.querySelector('.btn-share') || bar.querySelector('.btn-goto') || bar.querySelector('.breadcrumbs');
+        if (after) {
+            after.after(button);
+        } else {
+            bar.appendChild(button);
+        }
+    }
+}
+
+// DSW runs this file at its start and after each login: the button and its styles are set up once per page
+if (!(window as any).dswPdfReport) {
+    (window as any).dswPdfReport = true;
+    const style = el('style', '', STYLE);
+    style.id = 'dsw-pdfr-style';
+    document.head.appendChild(style);
+    setInterval(keepButton, 400);
+}
+
+@Component({
+    selector: 'dsw-pdf-report',
+    standalone: true,
+    template: '<div class="dsw-pdfr-portlet"></div>',
+    encapsulation: ViewEncapsulation.None
+})
+export class PdfReport extends BaseWidget implements AfterViewInit {
+    static AddonInfo: IAddonInfo = {
+        type: 'custom'
+    };
+
+    // no data source of its own: no MDX request, no "Widget without MDX"
+    requestData() {
+        this.hideLoading();
+        this.clearError();
+    }
+
+    getMDX() {
+        return '';
+    }
+
+    // as a widget on a dashboard: the same button as in the header
+    ngAfterViewInit() {
+        const root = (this.el.nativeElement as HTMLElement).querySelector('.dsw-pdfr-portlet');
+        const button = el('button', 'btn-round', 'PDF report');
+        button.onclick = () => void openWindow();
+        root?.append(button);
     }
 }
