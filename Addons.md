@@ -159,5 +159,20 @@ Server response will be ignored and local definition is to be used for addon loa
 There are two real addons that used on some environments:
 1. "Word Map", addon uses Highcharts map to display map, instead of default OSM: `./src/addons/worldMap.ts`
 2. "Html viewer", addon displays html pages by url passed in widget `Data` (`properties.Data`) field: `./src/addons/htmlViewer.ts` 
+3. "PDF report", addon puts the widgets of a dashboard on sheets and prints them as one PDF file: `./src/addons/pdfReport.ts`
+
+### 8. PDF report
+The addon `DSW.Addons.pdfReport` organizes the widgets of a dashboard on one or several sheets and prints them as one PDF file.
+
+- **Use.** When DSW loads the addon, a button "PDF report" appears in the DSW header on every dashboard: nothing to add to the dashboard. The button opens a window that lists the widgets of the dashboard. Put each on "Sheet 1", "Sheet 2" or "Not printed", order them with the arrows and check the preview of the sheets. DSW keeps the arrangement with its own settings of the dashboard's widgets (key `_pdfReport`, next to `_filters`). The button "PDF" saves one file: a page per sheet (more if a sheet does not fit), the dashboard title, each widget with its title, pivot tables as text, Highcharts charts as pictures of their SVG, any other widget as a picture of what DSW drew, the date and the page number at the bottom. DSW also registers the addon as a widget type (the portlet `DSW.Addons.pdfReport`): on a dashboard it is a button that opens the same window.
+- **No server, no internet.** The file is made in the browser by [jsPDF](https://github.com/parallax/jsPDF) 2.5.2 and the pictures are drawn by [html2canvas](https://github.com/niklasvh/html2canvas) 1.4.1, both MIT license. The jsPDF notice is at the top of the built file, the html2canvas license is next to it: `dist/addons/html2canvas-LICENSE.txt`. No request leaves the page.
+- **Install.** The built file is `dist/addons/pdfReport.js`. In a running DSW, put it into the folder `addons` of the web application `/dsw`.
+- **Build.** jsPDF and html2canvas go into the built file, so the addon needs nothing else at run time:
+```bash
+npm install --no-save jspdf@2.5.2 html2canvas@1.4.1
+npm run build:addons
+node -e "const fs=require('fs');const lib=f=>'(function(){var define, module, exports;\n'+fs.readFileSync(f,'utf8')+'\n}).call(window);\n';fs.writeFileSync('dist/addons/pdfReport.js',lib('node_modules/jspdf/dist/jspdf.umd.min.js')+lib('node_modules/html2canvas/dist/html2canvas.min.js')+fs.readFileSync('dist-addons/src/addons/pdfReport.js','utf8'))"
+```
+The wrapper hides `define`, `module` and `exports` from the jsPDF and html2canvas bundles: they set `window.jspdf` and `window.html2canvas` and leave the `exports` of the addon to DSW.
 
  
