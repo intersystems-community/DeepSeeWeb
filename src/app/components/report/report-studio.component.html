@@ -1,0 +1,550 @@
+<div class="rs" [class.rs-dark]="theme() === 'dark'" [class.rs-enter]="entering()" [style.--rs-accent]="report().accent"
+     role="dialog" aria-modal="true" aria-label="Report Studio">
+
+  <!-- ===================================================== Top bar -->
+  <header class="rs-top">
+    <div class="rs-top-left">
+      <button class="rs-icon-btn" (click)="close()" title="Close Report Studio (Esc)" aria-label="Close Report Studio">
+        <rs-icon name="close"/>
+      </button>
+      <div class="rs-brand">
+        <span class="rs-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28">
+            <rect x="5" y="3" width="18" height="24" rx="3.5" fill="currentColor" opacity=".16"/>
+            <rect x="9" y="6" width="18" height="24" rx="3.5" fill="currentColor"/>
+            <rect x="13" y="20" width="2.6" height="6" rx="1.3" fill="var(--rs-logo-ink)"/>
+            <rect x="17.2" y="15" width="2.6" height="11" rx="1.3" fill="var(--rs-logo-ink)"/>
+            <rect x="21.4" y="11" width="2.6" height="15" rx="1.3" fill="var(--rs-logo-ink)"/>
+          </svg>
+        </span>
+        <div class="rs-brand-text">
+          <div class="rs-brand-name">Report Studio</div>
+          <div class="rs-brand-sub">DeepSeeWeb · {{ namespace }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rs-top-center">
+      <div class="rs-doc-switch">
+        <input class="rs-title-input" [ngModel]="report().title" (ngModelChange)="updateReport({title: $event})"
+               placeholder="Untitled report" aria-label="Report title" spellcheck="false">
+        <button class="rs-icon-btn sm" (click)="reportsMenu.set(!reportsMenu()); $event.stopPropagation()"
+                [class.on]="reportsMenu()" aria-label="Saved reports" title="Saved reports">
+          <rs-icon name="chevron"/>
+        </button>
+        @if (reportsMenu()) {
+          <div class="rs-menu" (click)="$event.stopPropagation()">
+            <div class="rs-menu-label">Saved in this browser</div>
+            <div class="rs-menu-list">
+              @for (r of reports(); track r.id) {
+                <button class="rs-menu-item" [class.on]="r.id === report().id" (click)="openReport(r)">
+                  <rs-icon name="file" [size]="16"/>
+                  <span class="rs-menu-main">
+                    <span class="rs-menu-title">{{ r.title || 'Untitled report' }}</span>
+                    <span class="rs-menu-meta">{{ r.pages.length }} page{{ r.pages.length === 1 ? '' : 's' }} · edited {{ relative(r.updated) }}</span>
+                  </span>
+                  @if (r.id === report().id) {
+                    <rs-icon name="check" [size]="16" class="rs-accent-ink"/>
+                  }
+                </button>
+              }
+            </div>
+            <div class="rs-menu-sep"></div>
+            <button class="rs-menu-item" (click)="newReport()"><rs-icon name="plus" [size]="16"/>New report</button>
+            <button class="rs-menu-item" (click)="duplicateReport()"><rs-icon name="copy" [size]="16"/>Duplicate</button>
+            <button class="rs-menu-item" (click)="exportLayout()"><rs-icon name="download" [size]="16"/>Export layout (.json)</button>
+            <button class="rs-menu-item" (click)="importLayout()"><rs-icon name="upload" [size]="16"/>Import layout</button>
+            <div class="rs-menu-sep"></div>
+            <button class="rs-menu-item danger" (click)="deleteReport()"><rs-icon name="trash" [size]="16"/>Delete this report</button>
+          </div>
+        }
+      </div>
+      <span class="rs-save" [class.saving]="saveState() === 'saving'" aria-live="polite">
+        <span class="rs-save-dot"></span>{{ saveState() === 'saving' ? 'Saving' : 'Saved' }}
+      </span>
+    </div>
+
+    <div class="rs-top-right">
+      <div class="rs-zoom" role="group" aria-label="Zoom">
+        <button class="rs-icon-btn sm" (click)="zoomBy(-0.1)" aria-label="Zoom out"><rs-icon name="minus" [size]="16"/></button>
+        <button class="rs-zoom-val" [class.on]="fit()" (click)="zoomFit()" title="Fit pages to the window">
+          {{ fit() ? 'Fit' : (zoom() * 100).toFixed(0) + '%' }}
+        </button>
+        <button class="rs-icon-btn sm" (click)="zoomBy(0.1)" aria-label="Zoom in"><rs-icon name="plus" [size]="16"/></button>
+      </div>
+      <button class="rs-icon-btn" (click)="toggleTheme()" [attr.aria-label]="theme() === 'light' ? 'Dark studio' : 'Light studio'"
+              [title]="theme() === 'light' ? 'Dark studio' : 'Light studio'">
+        <rs-icon [name]="theme() === 'light' ? 'moon' : 'sun'"/>
+      </button>
+      <button class="rs-btn ghost" (click)="print()" [disabled]="printing() || !!exporting()" title="Print with the browser">
+        <rs-icon name="print" [size]="17"/><span class="rs-hide-sm">Print</span>
+      </button>
+      <button class="rs-btn primary" (click)="exportPdf()" [disabled]="!!exporting()" title="Download PDF (Ctrl+P)">
+        @if (exporting()) {
+          <svg class="rs-ring" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2.4"/>
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+                    [attr.stroke-dasharray]="50.27" [attr.stroke-dashoffset]="50.27 * (1 - Math.max(0.08, progress()))"
+                    transform="rotate(-90 10 10)"/>
+          </svg>
+          <span>Exporting</span>
+        } @else {
+          <rs-icon name="download" [size]="17"/><span>Export PDF</span>
+        }
+      </button>
+    </div>
+  </header>
+
+  <div class="rs-body">
+
+    <!-- ===================================================== Library -->
+    <aside class="rs-left" aria-label="Widget library">
+      <div class="rs-panel-head">
+        <h3>Library</h3>
+        <span class="rs-count">{{ catalog().length }}</span>
+      </div>
+
+      <label class="rs-field">
+        <span class="rs-field-label">Dashboard</span>
+        <span class="rs-select">
+          <rs-icon name="folder" [size]="16"/>
+          <select [ngModel]="catalogDashboard()" (ngModelChange)="selectCatalogDashboard($event)" aria-label="Dashboard">
+            @for (d of dashboards(); track d.path) {
+              <option [value]="d.path">{{ d.title }}</option>
+            }
+          </select>
+          <rs-icon name="chevron" [size]="16" class="rs-select-chev"/>
+        </span>
+      </label>
+
+      <label class="rs-search">
+        <rs-icon name="search" [size]="16"/>
+        <input [ngModel]="query()" (ngModelChange)="query.set($event)" placeholder="Search widgets" aria-label="Search widgets" spellcheck="false">
+      </label>
+
+      <div class="rs-lib" id="rs-catalog" cdkDropList [cdkDropListSortingDisabled]="true" [cdkDropListEnterPredicate]="noEnter"
+           [cdkDropListData]="filteredCatalog()" [cdkDropListConnectedTo]="pageIds()">
+        @if (catalogLoading()) {
+          @for (s of [1, 2, 3, 4]; track s) {
+            <div class="rs-lib-item skeleton"><span class="rs-shimmer"></span></div>
+          }
+        } @else if (catalogError()) {
+          <div class="rs-lib-empty">
+            <rs-icon name="alert" [size]="22"/>
+            <p>{{ catalogError() }}</p>
+          </div>
+        } @else {
+          @for (w of filteredCatalog(); track w.dashboard + w.name; let i = $index) {
+            <div class="rs-lib-item" cdkDrag [cdkDragData]="w" [style.--i]="i" title="Drag onto a page">
+              <span class="rs-lib-ico" [attr.data-kind]="kindOf(w.subtype)">
+                <rs-icon [name]="kindOf(w.subtype)" [size]="18"/>
+              </span>
+              <span class="rs-lib-main">
+                <span class="rs-lib-title">{{ w.title }}</span>
+                <span class="rs-lib-meta">{{ w.subtype || w.type }}@if (usedCount(w)) { · <b>on {{ usedCount(w) }} page{{ usedCount(w) > 1 ? 's' : '' }}</b>}</span>
+              </span>
+              <button class="rs-add" (click)="addWidget(w)" [attr.aria-label]="'Add ' + w.title" title="Add to the selected page">
+                <rs-icon name="plus" [size]="16"/>
+              </button>
+              <div *cdkDragPreview class="rs-drag-chip">
+                <rs-icon [name]="kindOf(w.subtype)" [size]="16"/>{{ w.title }}
+              </div>
+              <div *cdkDragPlaceholder class="rs-lib-item ghost"></div>
+            </div>
+          } @empty {
+            <div class="rs-lib-empty">
+              <rs-icon name="search" [size]="22"/>
+              <p>{{ query() ? 'No widget matches “' + query() + '”' : 'This dashboard has no widgets' }}</p>
+            </div>
+          }
+        }
+      </div>
+
+      <div class="rs-panel-head sub"><h3>Blocks</h3></div>
+      <div class="rs-lib small" id="rs-blocks" cdkDropList [cdkDropListSortingDisabled]="true" [cdkDropListEnterPredicate]="noEnter"
+           [cdkDropListConnectedTo]="pageIds()">
+        <div class="rs-lib-item" cdkDrag title="Drag onto a page">
+          <span class="rs-lib-ico" data-kind="note"><rs-icon name="note" [size]="18"/></span>
+          <span class="rs-lib-main">
+            <span class="rs-lib-title">Note</span>
+            <span class="rs-lib-meta">Commentary, actions, context</span>
+          </span>
+          <button class="rs-add" (click)="addNote()" aria-label="Add a note" title="Add to the selected page"><rs-icon name="plus" [size]="16"/></button>
+          <div *cdkDragPreview class="rs-drag-chip"><rs-icon name="note" [size]="16"/>Note</div>
+          <div *cdkDragPlaceholder class="rs-lib-item ghost"></div>
+        </div>
+      </div>
+
+      <div class="rs-tip" aria-label="Keyboard shortcuts">
+        <span><kbd>Ctrl</kbd><kbd>P</kbd></span><span>Export PDF</span>
+        <span><kbd>Ctrl</kbd><kbd>D</kbd></span><span>Duplicate block</span>
+        <span><kbd>Del</kbd></span><span>Remove block</span>
+        <span><kbd>Esc</kbd></span><span>Deselect, then close</span>
+      </div>
+    </aside>
+
+    <!-- ===================================================== Canvas -->
+    <main #canvas class="rs-canvas" (click)="selectedBlock.set(null); reportsMenu.set(false)">
+      <div class="rs-pages" [style.zoom]="zoom()">
+        @if (report().cover) {
+          <ng-container [ngTemplateOutlet]="coverTpl" [ngTemplateOutletContext]="{edit: true}"></ng-container>
+        }
+        @for (page of report().pages; track page.id; let i = $index) {
+          <div class="rs-page-wrap" [style.--d]="i">
+            <div class="rs-page-label">
+              <span>Page {{ pageNumber(i) }}</span>
+              <span class="rs-fill" [class.over]="overflows(page)" [title]="(fill(page) * 100).toFixed(0) + '% of the page used'">
+                <span [style.width.%]="fill(page) * 100"></span>
+              </span>
+            </div>
+            <ng-container [ngTemplateOutlet]="paperTpl" [ngTemplateOutletContext]="{$implicit: page, index: i, edit: true}"></ng-container>
+          </div>
+        }
+        <button class="rs-add-page" [style.width.px]="pageSize().w" (click)="addPage(); $event.stopPropagation()">
+          <span class="rs-add-page-ico"><rs-icon name="plus" [size]="20"/></span>
+          <span>Add page</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- ===================================================== Inspector -->
+    <aside class="rs-right" aria-label="Properties">
+      @if (activeBlock(); as ab) {
+        <section class="rs-sec">
+          <div class="rs-panel-head"><h3>{{ ab.block.kind === 'note' ? 'Note' : 'Widget' }}</h3>
+            <span class="rs-pill">{{ ab.block.kind === 'note' ? 'Text' : (ab.block.widgetType || 'widget') }}</span></div>
+          <label class="rs-field">
+            <span class="rs-field-label">Title</span>
+            <input class="rs-input" [ngModel]="ab.block.title" (ngModelChange)="updateBlock(ab.block, {title: $event})" spellcheck="false">
+          </label>
+          <div class="rs-field">
+            <span class="rs-field-label">Height</span>
+            <div class="rs-seg" role="radiogroup">
+              @for (s of sizes; track s.id) {
+                <button role="radio" [attr.aria-checked]="ab.block.size === s.id" [class.on]="ab.block.size === s.id"
+                        [title]="s.hint" (click)="updateBlock(ab.block, {size: s.id})">{{ s.label }}</button>
+              }
+            </div>
+          </div>
+          @if (ab.page.columns === 2) {
+            <div class="rs-field">
+              <span class="rs-field-label">Width</span>
+              <div class="rs-seg" role="radiogroup">
+                <button role="radio" [class.on]="ab.block.span === 1" [attr.aria-checked]="ab.block.span === 1" (click)="updateBlock(ab.block, {span: 1})">
+                  <rs-icon name="half" [size]="16"/>Half</button>
+                <button role="radio" [class.on]="ab.block.span === 2" [attr.aria-checked]="ab.block.span === 2" (click)="updateBlock(ab.block, {span: 2})">
+                  <rs-icon name="full" [size]="16"/>Full</button>
+              </div>
+            </div>
+          }
+          @if (ab.block.kind === 'widget') {
+            <div class="rs-kv"><span>Source</span><b>{{ ab.block.dashboardTitle }}</b></div>
+            <div class="rs-kv"><span>Widget</span><b>{{ ab.block.widget }}</b></div>
+          }
+          <div class="rs-actions">
+            <button class="rs-btn soft" (click)="duplicateBlock(ab.block)"><rs-icon name="copy" [size]="16"/>Duplicate</button>
+            <button class="rs-btn soft danger" (click)="removeBlock(ab.block)"><rs-icon name="trash" [size]="16"/>Remove</button>
+          </div>
+        </section>
+      }
+
+      @if (activePage(); as ap) {
+        <section class="rs-sec">
+          <div class="rs-panel-head"><h3>Page {{ pageNumber(report().pages.indexOf(ap)) }}</h3>
+            <span class="rs-pill" [class.warn]="overflows(ap)">{{ overflows(ap) ? 'Too long' : (fill(ap) * 100).toFixed(0) + '% full' }}</span></div>
+          <label class="rs-field">
+            <span class="rs-field-label">Heading</span>
+            <input class="rs-input" [ngModel]="ap.title" (ngModelChange)="updatePage(ap, {title: $event})" placeholder="Page heading" spellcheck="false">
+          </label>
+          <div class="rs-field">
+            <span class="rs-field-label">Layout</span>
+            <div class="rs-seg" role="radiogroup">
+              <button role="radio" [class.on]="ap.columns === 1" [attr.aria-checked]="ap.columns === 1" (click)="updatePage(ap, {columns: 1})">
+                <rs-icon name="columns1" [size]="16"/>One column</button>
+              <button role="radio" [class.on]="ap.columns === 2" [attr.aria-checked]="ap.columns === 2" (click)="updatePage(ap, {columns: 2})">
+                <rs-icon name="columns2" [size]="16"/>Two</button>
+            </div>
+          </div>
+          @if (overflows(ap)) {
+            <button class="rs-btn soft warn wide" (click)="fixOverflow()"><rs-icon name="wand" [size]="16"/>Move the overflow to the next page</button>
+          }
+          <div class="rs-actions">
+            <button class="rs-icon-btn sm boxed" (click)="movePage(ap, -1)" title="Move page up" aria-label="Move page up"><rs-icon name="up" [size]="16"/></button>
+            <button class="rs-icon-btn sm boxed" (click)="movePage(ap, 1)" title="Move page down" aria-label="Move page down"><rs-icon name="down" [size]="16"/></button>
+            <button class="rs-btn soft" (click)="addPage(ap)"><rs-icon name="plus" [size]="16"/>Page after</button>
+            <button class="rs-icon-btn sm boxed danger" (click)="removePage(ap)" title="Delete page" aria-label="Delete page"><rs-icon name="trash" [size]="16"/></button>
+          </div>
+        </section>
+      }
+
+      <section class="rs-sec">
+        <div class="rs-panel-head"><h3>Document</h3><span class="rs-pill">{{ totalPages() }} page{{ totalPages() === 1 ? '' : 's' }}</span></div>
+        <label class="rs-field">
+          <span class="rs-field-label">Subtitle</span>
+          <input class="rs-input" [ngModel]="report().subtitle" (ngModelChange)="updateReport({subtitle: $event})" placeholder="What this report is for" spellcheck="false">
+        </label>
+        <label class="rs-field">
+          <span class="rs-field-label">Prepared by</span>
+          <input class="rs-input" [ngModel]="report().author" (ngModelChange)="updateReport({author: $event})" placeholder="Name or team" spellcheck="false">
+        </label>
+        <div class="rs-field two">
+          <div>
+            <span class="rs-field-label">Paper</span>
+            <div class="rs-seg">
+              <button [class.on]="report().paper === 'a4'" (click)="updateReport({paper: 'a4'})">A4</button>
+              <button [class.on]="report().paper === 'letter'" (click)="updateReport({paper: 'letter'})">Letter</button>
+            </div>
+          </div>
+          <div>
+            <span class="rs-field-label">Orientation</span>
+            <div class="rs-seg">
+              <button [class.on]="report().orientation === 'portrait'" (click)="updateReport({orientation: 'portrait'})" title="Portrait" aria-label="Portrait"><rs-icon name="portrait" [size]="16"/></button>
+              <button [class.on]="report().orientation === 'landscape'" (click)="updateReport({orientation: 'landscape'})" title="Landscape" aria-label="Landscape"><rs-icon name="landscape" [size]="16"/></button>
+            </div>
+          </div>
+        </div>
+        <div class="rs-toggles">
+          <label class="rs-toggle"><input type="checkbox" [ngModel]="report().cover" (ngModelChange)="updateReport({cover: $event})"><span class="rs-switch"></span>Cover page</label>
+          <label class="rs-toggle"><input type="checkbox" [ngModel]="report().pageNumbers" (ngModelChange)="updateReport({pageNumbers: $event})"><span class="rs-switch"></span>Page numbers</label>
+          <label class="rs-toggle"><input type="checkbox" [ngModel]="report().showDate" (ngModelChange)="updateReport({showDate: $event})"><span class="rs-switch"></span>Date in footer</label>
+        </div>
+        <div class="rs-field">
+          <span class="rs-field-label">Accent</span>
+          <div class="rs-swatches" role="radiogroup">
+            @for (a of accents; track a.value) {
+              <button role="radio" class="rs-swatch" [style.--c]="a.value" [class.on]="report().accent === a.value"
+                      [attr.aria-checked]="report().accent === a.value" [title]="a.name" [attr.aria-label]="a.name"
+                      (click)="updateReport({accent: a.value})"></button>
+            }
+          </div>
+        </div>
+        <button class="rs-btn soft wide" (click)="refreshWidgets()"><rs-icon name="refresh" [size]="16"/>Refresh widget data</button>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ===================================================== Export stage (no editor chrome, 100% scale) -->
+  @if (exporting() || printing()) {
+    <div #stage class="rs-stage" aria-hidden="true">
+      @if (report().cover) {
+        <ng-container [ngTemplateOutlet]="coverTpl" [ngTemplateOutletContext]="{edit: false}"></ng-container>
+      }
+      @for (page of report().pages; track page.id; let i = $index) {
+        <ng-container [ngTemplateOutlet]="paperTpl" [ngTemplateOutletContext]="{$implicit: page, index: i, edit: false}"></ng-container>
+      }
+    </div>
+  }
+
+  <!-- ===================================================== Export progress -->
+  @if (exporting(); as ex) {
+    <div class="rs-export" role="status" aria-live="polite">
+      <div class="rs-export-card">
+        <div class="rs-export-top">
+          <span class="rs-export-ico"><rs-icon name="file" [size]="20"/></span>
+          <div>
+            <div class="rs-export-title">{{ ex.label }}</div>
+            <div class="rs-export-sub">{{ snaps.pending ? snaps.pending + ' widget' + (snaps.pending > 1 ? 's' : '') + ' still rendering' : 'Pages at 240 dpi, searchable text' }}</div>
+          </div>
+        </div>
+        <div class="rs-bar"><span [style.width.%]="Math.max(6, progress() * 100)"></span></div>
+      </div>
+    </div>
+  }
+
+  <!-- ===================================================== Toast -->
+  @if (toast(); as t) {
+    <div class="rs-toast" [attr.data-kind]="t.kind" role="status" aria-live="polite">
+      <span class="rs-toast-ico"><rs-icon [name]="t.kind === 'ok' ? 'check' : t.kind === 'error' ? 'alert' : 'sparkle'" [size]="16" [stroke]="2.2"/></span>
+      <div>
+        <div class="rs-toast-title">{{ t.title }}</div>
+        @if (t.detail) {
+          <div class="rs-toast-detail">{{ t.detail }}</div>
+        }
+      </div>
+      <button class="rs-icon-btn sm" (click)="toast.set(null)" aria-label="Dismiss"><rs-icon name="close" [size]="14"/></button>
+    </div>
+  }
+
+  <input #importInput type="file" accept="application/json,.json" hidden (change)="onImportFile($event)">
+</div>
+
+<!-- ===================================================== Cover page -->
+<ng-template #coverTpl let-edit="edit">
+  <div class="rs-page-wrap" [class.rs-plain]="!edit">
+    @if (edit) {
+      <div class="rs-page-label"><span>Cover</span></div>
+    }
+    <section class="rs-paper rs-cover" [style.width.px]="pageSize().w" [style.height.px]="pageSize().h"
+             [style.padding.px]="margin" [class.landscape]="report().orientation === 'landscape'">
+      <div class="rs-cover-band"></div>
+      <div class="rs-cover-top">
+        <span class="rs-cover-mark"></span>
+        <span class="rs-cover-kicker" data-pdf-text>{{ report().subtitle || 'IRIS BI report' }}</span>
+      </div>
+      <div class="rs-cover-main">
+        <h1 class="rs-cover-title" data-pdf-text>{{ report().title || 'Untitled report' }}</h1>
+        <div class="rs-cover-meta">
+          @if (report().author) {
+            <div><span>Prepared by</span><b data-pdf-text>{{ report().author }}</b></div>
+          }
+          <div><span>Date</span><b data-pdf-text>{{ today }}</b></div>
+          <div><span>Source</span><b data-pdf-text>{{ dashboardsInReport().join(', ') || 'IRIS BI' }}</b></div>
+          <div><span>Namespace</span><b>{{ namespace }}</b></div>
+        </div>
+      </div>
+      <div class="rs-cover-toc">
+        <div class="rs-cover-toc-label">Contents</div>
+        @for (p of report().pages; track p.id; let i = $index) {
+          <div class="rs-toc-row">
+            <span class="rs-toc-name" data-pdf-text>{{ p.title || 'Page ' + pageNumber(i) }}</span>
+            <span class="rs-toc-dots"></span>
+            <span class="rs-toc-num">{{ pageNumber(i) }}</span>
+          </div>
+        }
+      </div>
+      <div class="rs-cover-foot">
+        <span>Made with DeepSeeWeb Report Studio</span>
+        <span>{{ blockCount() }} block{{ blockCount() === 1 ? '' : 's' }} · {{ totalPages() }} page{{ totalPages() === 1 ? '' : 's' }}</span>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<!-- ===================================================== Content page -->
+<ng-template #paperTpl let-page let-i="index" let-edit="edit">
+  <section class="rs-paper" [class.selected]="edit && selectedPage() === page.id" [class.edit]="edit"
+           [attr.data-page]="page.id" [style.width.px]="pageSize().w" [style.height.px]="pageSize().h"
+           [style.padding.px]="margin" (click)="edit && selectPage(page); $event.stopPropagation()">
+    <div class="rs-paper-head" [style.height.px]="headerH">
+      <div class="rs-eyebrow">
+        <span class="rs-dot"></span>
+        <span>{{ report().title || 'Untitled report' }}</span>
+        @if (report().subtitle) {
+          <span class="rs-eyebrow-sep">/</span><span class="rs-eyebrow-sub">{{ report().subtitle }}</span>
+        }
+      </div>
+      @if (edit) {
+        <input class="rs-page-title" [ngModel]="page.title" (ngModelChange)="updatePage(page, {title: $event})"
+               placeholder="Add a page heading" (click)="$event.stopPropagation(); selectPage(page)" spellcheck="false" aria-label="Page heading">
+      } @else if (page.title) {
+        <h2 class="rs-page-title" data-pdf-text>{{ page.title }}</h2>
+      }
+    </div>
+
+    <div class="rs-paper-body" [style.height.px]="bodySize().h" [style.gap.px]="gap"
+         [style.grid-template-columns]="'repeat(' + page.columns + ', minmax(0, 1fr))'"
+         [id]="(edit ? 'rs-page-' : 'rs-print-') + page.id"
+         cdkDropList [cdkDropListData]="page" [cdkDropListDisabled]="!edit" [cdkDropListConnectedTo]="edit ? pageIds() : []"
+         [cdkDropListOrientation]="page.columns === 2 ? 'mixed' : 'vertical'"
+         (cdkDropListDropped)="drop($event)">
+      @for (b of page.blocks; track b.id) {
+        <article class="rs-block" cdkDrag [cdkDragData]="b" [cdkDragDisabled]="!edit"
+                 [attr.data-block]="b.id" [attr.data-kind]="b.kind"
+                 [class.selected]="edit && selectedBlock() === b.id"
+                 [style.grid-column]="'span ' + (page.columns === 2 ? b.span : 1)"
+                 [style.height.px]="rs.blockHeight(report(), b) + titleH"
+                 (click)="edit && selectBlock(page, b, $event)">
+          <header class="rs-block-head" [style.height.px]="titleH">
+            @if (edit) {
+              <span class="rs-grip" cdkDragHandle title="Drag to move" aria-label="Drag to move"><rs-icon name="grip" [size]="16" [stroke]="3"/></span>
+            }
+            <span class="rs-block-title" data-pdf-text>{{ b.title }}</span>
+            @if (b.kind === 'widget' && b.dashboardTitle) {
+              <span class="rs-block-src">{{ b.dashboardTitle }}</span>
+            }
+          </header>
+
+          @if (b.kind === 'widget') {
+            @let s = snap(page, b);
+            <div class="rs-pic" [style.height.px]="rs.blockHeight(report(), b)">
+              @if (s.state === 'ready' && s.url) {
+                <img [src]="s.url" [alt]="b.title" draggable="false" decoding="async">
+              } @else if (s.state === 'error') {
+                <div class="rs-pic-state error">
+                  <rs-icon name="alert" [size]="22"/>
+                  <span>{{ s.error }}</span>
+                </div>
+              } @else {
+                <div class="rs-pic-state loading">
+                  <span class="rs-shimmer"></span>
+                  <span class="rs-skel-chart" [attr.data-kind]="kindOf(b.widgetType)">
+                    <i></i><i></i><i></i><i></i><i></i><i></i>
+                  </span>
+                  <span class="rs-pic-label">Rendering {{ b.title }}</span>
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="rs-note" [style.height.px]="rs.blockHeight(report(), b)">
+              @if (edit) {
+                <div class="rs-note-text" contenteditable="plaintext-only" spellcheck="true"
+                     data-placeholder="Write what the reader should take away from this page…"
+                     [textContent]="b.text || ''"
+                     (blur)="noteInput(b, $any($event.target))" (click)="$event.stopPropagation(); selectBlock(page, b)"></div>
+              } @else {
+                <div class="rs-note-text" data-pdf-text>{{ b.text }}</div>
+              }
+            </div>
+          }
+
+          @if (edit) {
+            <div class="rs-block-tools" (click)="$event.stopPropagation()">
+              @for (sz of sizes; track sz.id) {
+                <button [class.on]="b.size === sz.id" (click)="updateBlock(b, {size: sz.id})" [title]="sz.hint">{{ sz.label }}</button>
+              }
+              @if (page.columns === 2) {
+                <span class="rs-tools-sep"></span>
+                <button (click)="updateBlock(b, {span: b.span === 1 ? 2 : 1})" [title]="b.span === 1 ? 'Full width' : 'Half width'">
+                  <rs-icon [name]="b.span === 1 ? 'full' : 'half'" [size]="15"/>
+                </button>
+              }
+              <span class="rs-tools-sep"></span>
+              <button (click)="duplicateBlock(b)" title="Duplicate (Ctrl+D)" aria-label="Duplicate"><rs-icon name="copy" [size]="15"/></button>
+              <button class="danger" (click)="removeBlock(b)" title="Remove (Del)" aria-label="Remove"><rs-icon name="trash" [size]="15"/></button>
+            </div>
+          }
+
+          <div *cdkDragPlaceholder class="rs-block-ghost" [style.grid-column]="'span ' + (page.columns === 2 ? b.span : 1)"
+               [style.height.px]="rs.blockHeight(report(), b) + titleH"></div>
+          <div *cdkDragPreview class="rs-drag-chip">
+            <rs-icon [name]="b.kind === 'note' ? 'note' : kindOf(b.widgetType)" [size]="16"/>{{ b.title }}
+          </div>
+        </article>
+      } @empty {
+        @if (edit) {
+          <div class="rs-empty" [style.grid-column]="'1 / -1'">
+            <svg class="rs-empty-art" viewBox="0 0 160 110" width="160" height="110" aria-hidden="true">
+              <rect x="20" y="14" width="120" height="82" rx="10" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="5 5"/>
+              <rect x="34" y="60" width="12" height="24" rx="3" fill="var(--rs-accent)" opacity=".35"/>
+              <rect x="52" y="46" width="12" height="38" rx="3" fill="var(--rs-accent)" opacity=".55"/>
+              <rect x="70" y="34" width="12" height="50" rx="3" fill="var(--rs-accent)" opacity=".8"/>
+              <path d="M96 40h30M96 52h22M96 64h26" stroke="currentColor" stroke-opacity=".35" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="128" cy="88" r="15" fill="var(--rs-accent)"/>
+              <path d="M128 81v14M121 88h14" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+            <h4>An empty page</h4>
+            <p>Drag a widget here from the library, or press <b>+</b> next to one.</p>
+          </div>
+        }
+      }
+    </div>
+
+    <footer class="rs-paper-foot" [style.height.px]="footerH">
+      <span>{{ report().showDate ? today : '' }}</span>
+      <span class="rs-foot-brand">{{ report().author || namespace }}</span>
+      <span class="rs-foot-num">
+        @if (report().pageNumbers) {
+          <b>{{ pageNumber(i) }}</b><span> / {{ totalPages() }}</span>
+        }
+      </span>
+    </footer>
+
+    @if (edit && overflows(page)) {
+      <div class="rs-overflow" (click)="$event.stopPropagation()">
+        <rs-icon name="alert" [size]="16"/>
+        <span>This page runs past the bottom margin</span>
+        <button (click)="fixOverflow()">Move to next page</button>
+      </div>
+    }
+  </section>
+</ng-template>

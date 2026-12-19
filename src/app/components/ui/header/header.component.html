@@ -52,6 +52,17 @@
     </div>
   }
 
+  <!-- Report Studio: arrange widgets on pages and export them as a PDF -->
+  @if (!isSearch) {
+    <button class="btn btn-report only-desktop" (click)="openReportStudio()" [title]="'reportStudioHint' | i18n">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 3h9l5 5v13H6zM14 3v6h6M9 17v-3M12 17v-6M15 17v-4"/>
+      </svg>
+      <span>{{ 'reportStudio' | i18n }}</span>
+    </button>
+  }
+
   <!-- Add widget-->
   @if (!isSearch && canEdit) {
     <button class="btn btn-icon square s60 btn-goto only-desktop" (click)="onAddClick()" [title]="'addWidget' | i18n">

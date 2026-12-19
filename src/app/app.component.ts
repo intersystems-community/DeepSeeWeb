@@ -13,6 +13,8 @@ import {NavigationStart, Router, RouterOutlet} from '@angular/router';
 import {ModalComponent} from './components/ui/modal/modal.component';
 import {HeaderComponent} from './components/ui/header/header.component';
 import {AsyncPipe, NgClass} from '@angular/common';
+import {ReportService} from './components/report/report.service';
+import {ReportStudioComponent} from './components/report/report-studio.component';
 
 @Component({
   selector: 'app-root',
@@ -28,7 +30,8 @@ import {AsyncPipe, NgClass} from '@angular/common';
     ModalComponent,
     NgClass,
     ErrorComponent,
-    AsyncPipe
+    AsyncPipe,
+    ReportStudioComponent
   ],
 })
 export class AppComponent implements OnInit {
@@ -42,6 +45,7 @@ export class AppComponent implements OnInit {
               public hs: HeaderService,
               public es: ErrorService,
               public ms: ModalService,
+              public rs: ReportService,
               private router: Router) {
 
     /*setTimeout(() => {
