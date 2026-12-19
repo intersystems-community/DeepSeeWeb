@@ -25,6 +25,7 @@
   "private": true,
   "dependencies": {
     "@angular/animations": "^18.2.10",
+    "@angular/cdk": "^18.2.14",
     "@angular/common": "^18.2.10",
     "@angular/compiler": "^18.2.10",
     "@angular/core": "^18.2.10",
@@ -41,6 +42,8 @@
     "font-awesome": "^4.7.0",
     "highcharts": "^11.4.8",
     "highcharts-angular": "^4.0.1",
+    "html2canvas-pro": "^1.6.7",
+    "jspdf": "^3.0.4",
     "markdown-it": "^14.1.0",
     "ng": "^0.0.0",
     "numeral": "^2.0.6",

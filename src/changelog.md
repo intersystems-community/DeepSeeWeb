@@ -1,3 +1,11 @@
+#### Unreleased: Report Studio
+* new **Report Studio**: arrange widgets from one or several dashboards on A4 or Letter pages and export them as a PDF (InterSystems Ideas DPI-I-282)
+* drag and drop between a widget library and pages, one or two columns per page, four block heights, note blocks, cover page with contents, page numbers, accent colour
+* widgets are drawn through DSW's own single-widget mode at their exact page size, so the PDF matches the editor
+* PDF has a searchable text layer, bookmarks per page and document properties; the browser print dialog is also supported
+* reports are saved per namespace in the browser and can be moved with Export layout / Import layout
+* light and dark studio, keyboard shortcuts, reduced-motion support
+
 #### 4.0.33
 * added linked `HTML web view` flow for payloads coming from pivot widgets
 * `HTML web view` now supports forced iframe payloads via `[url]...`, raw HTML payloads and direct `Data` overrides

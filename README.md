@@ -5,6 +5,20 @@
 
 DeepSeeWeb is an Angular UI layer for IRIS BI (DeepSee) dashboards
 
+# Report Studio: widgets on pages, exported to PDF
+Implements InterSystems Ideas [DPI-I-282 "PDF reports for IRIS BI"](https://ideas.intersystems.com/ideas/DPI-I-282).
+
+Open any dashboard and press **Report Studio** in the header.
+* **Arrange:** drag widgets from the library onto pages, or press **+** next to one. The library lists the open dashboard, and the dashboard picker adds widgets from any other dashboard in the namespace, so one report can combine several dashboards.
+* **Lay out:** each page has a heading, one or two columns, and blocks in four heights (S, M, L, full page). Note blocks hold commentary. Drag blocks to reorder them or move them to another page. A fill meter warns when a page runs long, and one click moves the overflow to the next page.
+* **Document:** A4 or Letter, portrait or landscape, optional cover page with a table of contents, page numbers, date, author and an accent colour.
+* **Export PDF:** downloads `<title>-<date>.pdf`. Pages are rendered at about 240 dpi, with a searchable text layer, a bookmark per page and document properties. **Print** sends the same pages to the browser print dialog.
+* **Save:** reports are saved automatically in the browser, per namespace. **Export layout** and **Import layout** move a report between browsers as JSON.
+
+How widgets are drawn: every block opens its widget off screen through DSW's own single-widget mode (`?widget=<name>&embed=1`) at the exact size it has on the page, and captures it at 3x. The editor shows these pictures and the PDF is built from the same pictures, so what you see is what you export. Charts, pivots, KPIs and maps all go through the same path, with the dashboard's default filters.
+
+Code: `src/app/components/report/`. The studio is a lazy chunk (about 36 kB gzipped), and jsPDF and html2canvas-pro load only when a PDF is written.
+
 # Map widget changes in 4.0.13
 Detailed information about map usage can be found here: [Map widget](#map-widget)
 

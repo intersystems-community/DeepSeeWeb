@@ -8,6 +8,13 @@
   <router-outlet></router-outlet>
 </div>
 
+<!-- Report Studio (loaded on first use) -->
+@defer (when rs.isOpen()) {
+  @if (rs.isOpen()) {
+    <dsw-report-studio></dsw-report-studio>
+  }
+}
+
 <!-- Modals -->
 @for (modal of ms.modals(); track $index) {
   <dsw-modal [data]="modal" [ngClass]="modal.class"></dsw-modal>

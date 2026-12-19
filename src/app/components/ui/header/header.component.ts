@@ -16,6 +16,8 @@ import {SearchInputComponent} from "../search/search-input/search-input.componen
 import {FormsModule} from '@angular/forms';
 import {ShareDashboardComponent} from '../share-dashboard/share-dashboard/share-dashboard.component';
 import {AsyncPipe} from '@angular/common';
+import {ReportService} from '../../report/report.service';
+import {DashboardService} from '../../../services/dashboard.service';
 
 /**
  * Breadcrumb
@@ -63,6 +65,8 @@ export class HeaderComponent implements OnInit, AfterViewInit, OnDestroy {
               private fs: FilterService,
               private storage: StorageService,
               private i18n: I18nService,
+              private rs: ReportService,
+              private dbs: DashboardService,
               private route: ActivatedRoute,
               private router: Router
   ) {
@@ -170,6 +174,18 @@ export class HeaderComponent implements OnInit, AfterViewInit, OnDestroy {
             c.value = url;
         }
     });*/
+  }
+
+  /**
+   * Opens Report Studio for the open dashboard
+   */
+  openReportStudio() {
+    const dashboard = this.dbs.current.value;
+    if (!dashboard) {
+      return;
+    }
+    const title = this.dbs.dashboard.value?.info?.title || dashboard.split('/').pop()?.replace(/\.dashboard$/, '') || '';
+    this.rs.open({dashboard, dashboardTitle: title});
   }
 
   /**
